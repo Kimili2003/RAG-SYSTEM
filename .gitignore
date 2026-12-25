@@ -1,0 +1,7 @@
+model_request/.env
+model_request/node_modules
+model_request/.idea
+model_request/package-lock.json
+pipline/node_modules
+pipline/package-lock.json
+pipline/.idea
