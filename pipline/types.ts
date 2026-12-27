@@ -6,3 +6,8 @@ export interface Passage {
 export interface IndexedPassage extends Passage {
     embedding: number[];
 }
+
+export interface SearchResult {
+    passage: IndexedPassage;
+    similarity: number;
+}

@@ -1,5 +1,5 @@
 // import type { Passage, IndexedPassage } from '../types';
-
+// expect return: [(768 demanded vector)]
 export async function embed(text: string): Promise<number[]> {
     const response = await fetch('http://localhost:3000/api/model/vector', {
         method: 'POST',
