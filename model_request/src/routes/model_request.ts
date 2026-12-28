@@ -76,6 +76,9 @@ router.post("/Open-gen", async (
 )=> {
     const input = req.body;
     try {
+        input.model = "gpt-6-luna";
+        input.stream = false;
+        input.reasoning_effort = "none";
         const result = await getOpenAI(input) as OpenAI_output;
         res.send(result.choices.concat().map(choice => choice.message.content).join("\n"));
     } catch (error) {
