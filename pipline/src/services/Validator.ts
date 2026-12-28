@@ -1,5 +1,6 @@
 import type {GeneratedAnswer, SearchResult, ValidationResult} from "../../types.ts";
 
+// validation is going to make sure we get the ideal response from LLM to return to the user
 export function validateAnswer(
     answer: GeneratedAnswer,
     results: SearchResult[]

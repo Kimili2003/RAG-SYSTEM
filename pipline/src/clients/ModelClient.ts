@@ -37,7 +37,7 @@ export async function embed(text: string): Promise<number[]> {
 //     ]
 // }
 export async function generate(useInput: Message[]): Promise<string> {
-    const response = await fetch('http://localhost:3000/api/model/generate', {
+    const response = await fetch('http://localhost:3000/api/model/Open-gen', {
         method: 'POST',
         headers: {
             'Content-Type': 'application/json'
