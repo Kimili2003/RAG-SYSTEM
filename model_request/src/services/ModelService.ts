@@ -70,6 +70,15 @@ export async function getOpenAI(useInput: OpenAI_input):Promise<OpenAI_output> {
         const error = await response.text();
         throw new Error(`HTTP ${response.status}: ${error}`);
     }
-    const data = await response.json() as OpenAI_output;
+
+    // check the original return
+    const raw = await response.text();
+
+    console.log("Raw HTTP response:", raw);
+
+    const data = JSON.parse(raw) as OpenAI_output;
+
+    console.log("Raw LLM output:", data.choices[0]?.message.content);
+
     return data;
 }
