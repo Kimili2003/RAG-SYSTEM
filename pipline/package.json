@@ -17,5 +17,8 @@
     "tsx": "^4.23.16",
     "typescript": "^7.1.2"
   },
-  "type": "module"
+  "type": "module",
+  "dependencies": {
+    "zod": "^4.6.7"
+  }
 }
