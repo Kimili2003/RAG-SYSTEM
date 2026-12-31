@@ -5,3 +5,4 @@ model_request/package-lock.json
 pipline/node_modules
 pipline/package-lock.json
 pipline/.idea
+pipline/.env

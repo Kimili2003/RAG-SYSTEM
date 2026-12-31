@@ -70,7 +70,7 @@ export class CollectionService {
 
         const index = await buildIndex(passages);
         // 3. Detect concurrent updates
-        if (this.collections.get(collectionId) !== currentSnapshot) {
+        if (this.collections.get(collectionId) !== currentSnapshot){
             throw new Error("Collection changed during indexing");
         }
 
