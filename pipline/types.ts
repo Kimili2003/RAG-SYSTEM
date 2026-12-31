@@ -42,3 +42,9 @@ export interface ValidationResult {
     answer: string | null;
     source_id: string | null;
 }
+
+export interface CollectionSnapshot {
+    readonly collectionId: string;
+    readonly version: number;
+    readonly index: readonly IndexedPassage[];
+}

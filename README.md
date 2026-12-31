@@ -1,13 +1,10 @@
 # RAG system
 
-This TypeScript project finds passages that match a question. It embeds the passages and question with the same local model, then ranks them by cosine similarity.
-
-**Working** · Indexing and retrieval run locally. The OpenAI route is available separately.  
-**Next** · Connect the retrieved evidence to OpenAI and verify each answer against its source.
+This TypeScript RAG system ranks passages by cosine similarity, asks OpenAI for a short answer and checks that the cited passage contains the answer. The [collection service](#collection-data-model) lets callers replace an index while existing readers keep their original version.
 
 ## System map
 
-🟦 **`pipline`** builds the in-memory index, scores passages and selects the top matches.  
+🟦 **`pipline`** manages versioned indexes, retrieves passages, builds prompts and checks citations.  
 🟩 **`model_request`** exposes an Express API at `http://localhost:3000/api/model`. It handles model calls and credentials.
 
 | Stage | 🟦 `pipline` | HTTP | 🟩 `model_request` | Model |
@@ -16,7 +13,7 @@ This TypeScript project finds passages that match a question. It embeds the pass
 | | Normalize and store each vector | **← JSON** | Return embeddings | |
 | **2 · Retrieve** | Send the question | **Text →** | `POST /vector` | Nomic via Ollama |
 | | Normalize, score and rank | **← JSON** | Return the query vector | |
-| **3 · Generate** *(planned)* | Send the question and evidence | **Prompt →** | `POST /Open-gen` | OpenAI |
+| **3 · Generate** | Send the question and evidence | **Prompt →** | `POST /Open-gen` | OpenAI |
 | | Verify the answer and citation | **← Text** | Return the draft | |
 
 ## Quick start
@@ -61,6 +58,74 @@ In WebStorm, start the bridge before running `pipline/tests/retrieval.ts`. The d
 
 **Why did the Italy passage appear?** The retriever returns the three highest scores without applying a minimum similarity threshold. Only the first passage directly answers the question. A high rank alone cannot establish that a passage supports an answer.
 
+## Collection data model
+
+A **collection** is a named group of passages, such as `library`. A **snapshot** pairs one version of that collection with its complete search index. [CollectionService](pipline/src/services/CollectionService.ts) uses a `Map<string, CollectionSnapshot>` to keep the latest snapshot for each collection ID in memory.
+
+### Snapshot definition
+
+The [TypeScript definitions](pipline/types.ts) show what a snapshot contains.
+
+```typescript
+export interface Passage {
+    id: string;
+    text: string;
+}
+
+export interface IndexedPassage extends Passage {
+    embedding: number[];
+}
+
+export interface CollectionSnapshot {
+    readonly collectionId: string;
+    readonly version: number;
+    readonly index: readonly IndexedPassage[];
+}
+```
+
+| Field | Meaning |
+| :--- | :--- |
+| `collectionId` | Identifies the collection. A passage ID identifies one passage inside it. |
+| `version` | Starts at 1 and advances by one after each successful replacement of **this collection**. |
+| `index` | Holds the passages and normalized embeddings built for this version. An empty array means the collection exists but has no evidence. |
+
+TypeScript's `readonly` protects the snapshot fields and array structure at compile time. The passage objects and embedding arrays are still mutable. Treat them as read-only to preserve earlier snapshots.
+
+### CollectionService methods
+
+| Method | Behavior |
+| :--- | :--- |
+| `createCollection(id, passages)` | Builds and returns the first snapshot. Rejects the request if the ID already exists or another caller creates it during indexing. |
+| `publishCollection(id, passages)` | Replaces the entire index of an existing collection and returns its next snapshot. Pass `[]` to clear the evidence. |
+| `getSnapshot(id)` | Returns the current snapshot or throws if the ID is unknown. |
+| `hasCollection(id)` | Returns a boolean. The current `hasSnapshot(id)` method performs the same lookup. |
+| `getGlobalVersion()` | Starts at 0 and counts successful creations and publications across all collections in this service instance. |
+
+### Example · Update library hours
+
+With the bridge and Ollama running, put this example in `pipline/tests/collection-demo.ts` and run `(cd pipline && node --import tsx tests/collection-demo.ts)` from the repository root. It only calls the embedding model.
+
+```typescript
+import { CollectionService } from "../src/services/CollectionService.ts";
+
+const collections = new CollectionService();
+const first = await collections.createCollection("library", [
+    { id: "hours", text: "The library opens at 08:30." }
+]);
+
+await collections.publishCollection("library", [
+    { id: "hours", text: "The library opens at 09:00." }
+]);
+
+const latest = collections.getSnapshot("library");
+console.log(first.version, first.index[0]?.text);   // 1 The library opens at 08:30.
+console.log(latest.version, latest.index[0]?.text); // 2 The library opens at 09:00.
+```
+
+**Concurrent updates.** The service builds a replacement before swapping the map entry. If another writer publishes to the same collection during indexing, the slower writer rejects its update. Failed builds also leave the published snapshot untouched. A reader holding `first` can finish using version 1, even though new lookups return version 2.
+
+Each service instance keeps only the latest snapshot per ID. Snapshots and version counters disappear when the process exits. Capture a snapshot once per request and use that same index throughout. The current `ask()` signature expects a mutable array. Pass `await ask(question, [...latest.index])` to copy the array while sharing the passage objects.
+
 ## How the pipeline works
 
 ### 1 · Index the passages
@@ -102,18 +167,18 @@ for (const { passage, similarity } of results) {
 
 Build the index once and reuse it for multiple questions in the same process. This demo makes seven embedding requests — six for passages and one for the question. Each additional question needs one more embedding request.
 
-### 3 · Generate a grounded answer *(planned)*
+### 3 · Generate and validate an answer
 
-The pipeline will pass the question, retrieved text and passage IDs to the OpenAI route. It will check the draft against the cited passage and report insufficient evidence when the passages do not support an answer.
+[ask()](pipline/src/services/RagService.ts) retrieves the top two passages by default. It sends the question, passage IDs and text to the OpenAI route. It parses the returned text as JSON and uses Zod to check that `answer` and `source_id` are strings.
 
-For the demo question, passage **5** supports the answer **“Python is a programming language.”**
+The [validator](pipline/src/services/Validator.ts) returns `answered` when the cited passage is among the retrieved results and contains the answer. This checks the quote, but a matching quote can still answer the wrong question. Two empty strings mean `abstained`. An unsupported citation yields `invalid_grounding`, and malformed JSON or incorrectly typed fields yield `invalid_response`.
 
 ## API reference
 
 | Route | JSON request fields | Response |
 | :--- | :--- | :--- |
 | `POST /api/model/vector` | `input` as text | JSON containing an `embeddings` array |
-| `POST /api/model/Open-gen` | `model` and `messages` | Plain answer text |
+| `POST /api/model/Open-gen` | `messages` as an array of role/content objects | Model text containing the requested JSON |
 
 The [router](model_request/src/routes/model_request.ts) selects the embedding model. [ModelService](model_request/src/services/ModelService.ts) calls Ollama on port 11434 or OpenAI. For OpenAI generation, set `OPENAI_API_KEY` in `model_request/.env` before starting the bridge. Keep the file out of Git.
 
@@ -131,7 +196,8 @@ The [router](model_request/src/routes/model_request.ts) selects the embedding mo
 
 ```bash
 npm --prefix pipline run check
+(cd pipline && node --import tsx --test tests/collection.test.ts tests/core-rag.test.mts)
 (cd pipline && node --import tsx tests/indexing.ts)
 ```
 
-The first command checks TypeScript. The second runs a separate three-passage indexing example with the bridge running.
+The first command checks TypeScript. The second runs the [collection](pipline/tests/collection.test.ts) and [core RAG](pipline/tests/core-rag.test.mts) tests with simulated HTTP responses. The third runs a three-passage indexing example with the bridge running.
